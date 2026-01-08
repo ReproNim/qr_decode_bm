@@ -1,0 +1,126 @@
+=== Benchmark Mode ===
+QRDet available: True, CUDA: True
+
+--- Testing: OpenCV native + OpenCV QR 4w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: opencv
+Using OpenCV decoder
+Video: 1920x1080 @ 60.00 fps
+Duration: ~-9223372036854776.00s, ~-553402322211286528 frames
+Workers: 4, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23818 frames (23818 QR-checked) in 445.8s (53.4 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: OpenCV native + OpenCV QR 8w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: opencv
+Using OpenCV decoder
+Video: 1920x1080 @ 60.00 fps
+Duration: ~-9223372036854776.00s, ~-553402322211286528 frames
+Workers: 8, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23818 frames (23818 QR-checked) in 236.2s (100.8 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: ffmpeg CPU + OpenCV QR 4w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg
+Using ffmpeg CPU decoder (multi-threaded)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 4, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23820 frames (23820 QR-checked) in 445.0s (53.5 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: ffmpeg GPU + OpenCV QR 4w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg-gpu
+Using ffmpeg GPU decoder (CUDA)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 4, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23820 frames (23820 QR-checked) in 434.1s (54.9 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: ffmpeg CPU + OpenCV QR 8w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg
+Using ffmpeg CPU decoder (multi-threaded)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 8, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23820 frames (23820 QR-checked) in 244.3s (97.5 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: ffmpeg GPU + OpenCV QR 8w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg-gpu
+Using ffmpeg GPU decoder (CUDA)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 8, Skip frames: 1, QR: CPU (OpenCV)
+
+Processed 23820 frames (23820 QR-checked) in 250.1s (95.2 fps)
+Found 47 QR code sequences from 1312 detections
+
+--- Testing: OpenCV native + QRDet GPU 2w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: opencv
+Using OpenCV decoder
+Video: 1920x1080 @ 60.00 fps
+Duration: ~-9223372036854776.00s, ~-553402322211286528 frames
+Workers: 2, Skip frames: 1, QR: GPU (QRDet s)
+
+Processed 23818 frames (23818 QR-checked) in 163.3s (145.8 fps)
+Found 46 QR code sequences from 1304 detections
+
+--- Testing: ffmpeg GPU + QRDet GPU 1w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg-gpu
+Using ffmpeg GPU decoder (CUDA)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 1, Skip frames: 1, QR: GPU (QRDet s)
+
+Processed 23820 frames (23820 QR-checked) in 276.7s (86.1 fps)
+Found 46 QR code sequences from 1304 detections
+
+--- Testing: ffmpeg GPU + QRDet GPU 2w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg-gpu
+Using ffmpeg GPU decoder (CUDA)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 2, Skip frames: 1, QR: GPU (QRDet s)
+
+Processed 23820 frames (23820 QR-checked) in 192.4s (123.8 fps)
+Found 46 QR code sequences from 1304 detections
+
+--- Testing: ffmpeg GPU + QRDet GPU 4w ---
+Opening video: MD5E-s15938445--09d6cb18dbaf44addd13a235413d0316.318.mkv
+Decode mode: ffmpeg-gpu
+Using ffmpeg GPU decoder (CUDA)
+Video: 1920x1080 @ 60.00 fps
+Duration: ~0.00s, ~0 frames
+Workers: 4, Skip frames: 1, QR: GPU (QRDet s)
+
+Processed 23820 frames (23820 QR-checked) in 263.3s (90.5 fps)
+Found 46 QR code sequences from 1304 detections
+
+=== Benchmark Results ===
+Configuration                                Time      FPS   QR Codes
+----------------------------------------------------------------------
+OpenCV native + OpenCV QR 4w               445.8s    53.4         47
+OpenCV native + OpenCV QR 8w               236.2s   100.8         47
+ffmpeg CPU + OpenCV QR 4w                  445.1s    53.5         47
+ffmpeg GPU + OpenCV QR 4w                  434.2s    54.9         47
+ffmpeg CPU + OpenCV QR 8w                  244.4s    97.5         47
+ffmpeg GPU + OpenCV QR 8w                  250.2s    95.2         47
+OpenCV native + QRDet GPU 2w               163.4s   145.8         46
+ffmpeg GPU + QRDet GPU 1w                  276.8s    86.1         46
+ffmpeg GPU + QRDet GPU 2w                  192.5s   123.7         46
+ffmpeg GPU + QRDet GPU 4w                  263.3s    90.5         46

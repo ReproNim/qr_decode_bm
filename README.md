@@ -23,14 +23,17 @@ uv sync
 ### Recommended Commands
 
 ```bash
-# Fastest configuration (GPU video + GPU QR detection, 2 workers)
+# Fastest configuration (OpenCV native + GPU QR detection, 2 workers) - 145.8 fps
+uv run qr_video_decoder.py video.mkv -m opencv --gpu-qr -w 2
+
+# Alternative fast (ffmpeg GPU + GPU QR detection, 2 workers) - 123.8 fps
 uv run qr_video_decoder.py video.mkv -m ffmpeg-gpu --gpu-qr -w 2
 
-# Fast CPU-only alternative (8 workers)
-uv run qr_video_decoder.py video.mkv -m ffmpeg -w 8
+# Fast CPU-only (OpenCV native + OpenCV QR, 8 workers) - 100.8 fps
+uv run qr_video_decoder.py video.mkv -m opencv -w 8
 
 # Output to file
-uv run qr_video_decoder.py video.mkv -m ffmpeg-gpu --gpu-qr -w 2 -o output.qrinfo.jsonl
+uv run qr_video_decoder.py video.mkv -m opencv --gpu-qr -w 2 -o output.qrinfo.jsonl
 
 # Run benchmark to compare configurations
 uv run qr_video_decoder.py video.mkv --benchmark
@@ -55,21 +58,24 @@ Tested on NVIDIA A100-PCIE-40GB with a 1920x1080 @ 60fps video (23,820 frames):
 
 | Configuration | Time | FPS | QR Codes |
 |--------------|------|-----|----------|
-| ffmpeg CPU + OpenCV QR (4 workers) | 450.0s | 52.9 | 47 |
-| ffmpeg GPU + OpenCV QR (4 workers) | 458.5s | 51.9 | 47 |
-| ffmpeg CPU + OpenCV QR (8 workers) | 259.0s | 92.0 | 47 |
-| ffmpeg GPU + OpenCV QR (8 workers) | 254.6s | 93.6 | 47 |
-| ffmpeg GPU + QRDet GPU (1 worker) | 292.1s | 81.6 | 46 |
-| **ffmpeg GPU + QRDet GPU (2 workers)** | **199.7s** | **119.3** | 46 |
-| ffmpeg GPU + QRDet GPU (4 workers) | 315.8s | 75.4 | 46 |
-| ffmpeg GPU + QRDet-nano (1 worker) | 292.5s | 81.4 | 46 |
+| OpenCV native + OpenCV QR (4 workers) | 445.8s | 53.4 | 47 |
+| OpenCV native + OpenCV QR (8 workers) | 236.2s | 100.8 | 47 |
+| ffmpeg CPU + OpenCV QR (4 workers) | 445.1s | 53.5 | 47 |
+| ffmpeg GPU + OpenCV QR (4 workers) | 434.2s | 54.9 | 47 |
+| ffmpeg CPU + OpenCV QR (8 workers) | 244.4s | 97.5 | 47 |
+| ffmpeg GPU + OpenCV QR (8 workers) | 250.2s | 95.2 | 47 |
+| **OpenCV native + QRDet GPU (2 workers)** | **163.4s** | **145.8** | 46 |
+| ffmpeg GPU + QRDet GPU (1 worker) | 276.8s | 86.1 | 46 |
+| ffmpeg GPU + QRDet GPU (2 workers) | 192.5s | 123.7 | 46 |
+| ffmpeg GPU + QRDet GPU (4 workers) | 263.3s | 90.5 | 46 |
 
 ### Key Findings
 
-1. **Best performance**: QRDet GPU with 2 workers achieves **119.3 fps** - **27% faster** than the best CPU-only setup
-2. **Optimal worker count for GPU QR**: 2 workers is optimal; more workers cause GPU contention
-3. **Detection accuracy**: QRDet finds slightly fewer codes (46 vs 47) due to different detection thresholds
-4. **Video decoding**: GPU vs CPU video decoding shows minimal difference when QR detection is the bottleneck
+1. **Best performance**: OpenCV native + QRDet GPU with 2 workers achieves **145.8 fps** - **45% faster** than the best CPU-only setup
+2. **OpenCV native is faster than ffmpeg subprocess**: Native OpenCV VideoCapture outperforms ffmpeg piping for video decoding
+3. **Optimal worker count for GPU QR**: 2 workers is optimal; more workers cause GPU contention
+4. **Detection accuracy**: QRDet finds slightly fewer codes (46 vs 47) due to different detection thresholds
+5. **Video decoding is not the bottleneck**: QR detection dominates processing time, not video decoding
 
 ## Output Format
 

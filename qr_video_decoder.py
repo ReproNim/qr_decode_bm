@@ -939,6 +939,10 @@ Examples:
 
         # (mode, workers, skip, gpu_qr, qr_model, desc)
         configs = [
+            # Native OpenCV VideoCapture (no ffmpeg subprocess)
+            ("opencv", 4, 1, False, 's', "OpenCV native + OpenCV QR 4w"),
+            ("opencv", 8, 1, False, 's', "OpenCV native + OpenCV QR 8w"),
+            # FFmpeg subprocess decoding
             ("ffmpeg", 4, 1, False, 's', "ffmpeg CPU + OpenCV QR 4w"),
             ("ffmpeg-gpu", 4, 1, False, 's', "ffmpeg GPU + OpenCV QR 4w"),
             ("ffmpeg", 8, 1, False, 's', "ffmpeg CPU + OpenCV QR 8w"),
@@ -948,10 +952,10 @@ Examples:
         # Add GPU QR detection tests if available
         if HAS_QRDET and HAS_CUDA:
             configs.extend([
+                ("opencv", 2, 1, True, 's', "OpenCV native + QRDet GPU 2w"),
                 ("ffmpeg-gpu", 1, 1, True, 's', "ffmpeg GPU + QRDet GPU 1w"),
                 ("ffmpeg-gpu", 2, 1, True, 's', "ffmpeg GPU + QRDet GPU 2w"),
                 ("ffmpeg-gpu", 4, 1, True, 's', "ffmpeg GPU + QRDet GPU 4w"),
-                ("ffmpeg-gpu", 1, 1, True, 'n', "ffmpeg GPU + QRDet-nano 1w"),
             ])
 
         results = {}
