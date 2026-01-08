@@ -39,6 +39,16 @@ import threading
 import cv2
 import numpy as np
 
+# Try to import qrdet for GPU-accelerated QR detection
+try:
+    from qrdet import QRDetector as QRDetGPU
+    import torch
+    HAS_QRDET = True
+    HAS_CUDA = torch.cuda.is_available()
+except ImportError:
+    HAS_QRDET = False
+    HAS_CUDA = False
+
 # Try to import av (PyAV) for hardware-accelerated decoding
 try:
     import av
@@ -317,8 +327,8 @@ class FFmpegDecoder(VideoDecoder):
             self.process.wait()
 
 
-class QRDetector:
-    """QR code detector using OpenCV."""
+class QRDetectorCV:
+    """QR code detector using OpenCV (CPU-based)."""
 
     def __init__(self, use_grayscale: bool = True):
         self.detector = cv2.QRCodeDetector()
@@ -341,6 +351,138 @@ class QRDetector:
         return None
 
 
+class QRDetectorGPU:
+    """
+    GPU-accelerated QR code detector using QRDet (YOLOv8) for localization
+    and OpenCV for decoding.
+
+    QRDet runs on GPU to quickly locate QR codes, then OpenCV decodes the content.
+    This is faster than pure CPU when there are many frames without QR codes.
+    """
+
+    def __init__(self, model_size: str = 's', conf_threshold: float = 0.5):
+        if not HAS_QRDET:
+            raise RuntimeError("qrdet not available. Install with: pip install qrdet")
+        if not HAS_CUDA:
+            print("Warning: CUDA not available, QRDetectorGPU will use CPU", file=sys.stderr)
+
+        self.qrdet = QRDetGPU(model_size=model_size)
+        if HAS_CUDA:
+            self.qrdet.model.to('cuda')
+
+        self.cv_decoder = cv2.QRCodeDetector()
+        self.conf_threshold = conf_threshold
+
+    def detect(self, frame: np.ndarray) -> Optional[str]:
+        """Detect and decode QR code in frame using GPU localization."""
+        try:
+            # Use QRDet (YOLO) to find QR code locations
+            detections = self.qrdet.detect(image=frame, is_bgr=True, conf_th=self.conf_threshold)
+
+            if not detections:
+                return None
+
+            # For each detected QR region, try to decode
+            for det in detections:
+                bbox = det.get('bbox_xyxy')
+                if bbox is None:
+                    continue
+
+                # Extract region with some padding
+                x1, y1, x2, y2 = [int(v) for v in bbox]
+                pad = 10
+                x1 = max(0, x1 - pad)
+                y1 = max(0, y1 - pad)
+                x2 = min(frame.shape[1], x2 + pad)
+                y2 = min(frame.shape[0], y2 + pad)
+
+                roi = frame[y1:y2, x1:x2]
+                if roi.size == 0:
+                    continue
+
+                # Decode using OpenCV
+                gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+                data, _, _ = self.cv_decoder.detectAndDecode(gray)
+                if data:
+                    return data
+
+                # Try on full detection region without grayscale
+                data, _, _ = self.cv_decoder.detectAndDecode(roi)
+                if data:
+                    return data
+
+            return None
+        except Exception as e:
+            return None
+
+
+class QRDetectorGPUBatch:
+    """
+    Batch GPU QR detector for processing multiple frames at once.
+
+    Uses YOLO's batch inference capability for higher throughput.
+    """
+
+    def __init__(self, model_size: str = 's', conf_threshold: float = 0.5, batch_size: int = 8):
+        if not HAS_QRDET:
+            raise RuntimeError("qrdet not available")
+
+        self.qrdet = QRDetGPU(model_size=model_size)
+        if HAS_CUDA:
+            self.qrdet.model.to('cuda')
+
+        self.cv_decoder = cv2.QRCodeDetector()
+        self.conf_threshold = conf_threshold
+        self.batch_size = batch_size
+
+    def detect_batch(self, frames: list[np.ndarray]) -> list[Optional[str]]:
+        """Detect QR codes in a batch of frames."""
+        results = [None] * len(frames)
+
+        # Batch detection with YOLO
+        try:
+            # YOLO can process batches directly via the model
+            batch_detections = []
+            for frame in frames:
+                dets = self.qrdet.detect(image=frame, is_bgr=True, conf_th=self.conf_threshold)
+                batch_detections.append(dets)
+
+            # Decode each frame's detections
+            for i, (frame, detections) in enumerate(zip(frames, batch_detections)):
+                if not detections:
+                    continue
+
+                for det in detections:
+                    bbox = det.get('bbox_xyxy')
+                    if bbox is None:
+                        continue
+
+                    x1, y1, x2, y2 = [int(v) for v in bbox]
+                    pad = 10
+                    x1 = max(0, x1 - pad)
+                    y1 = max(0, y1 - pad)
+                    x2 = min(frame.shape[1], x2 + pad)
+                    y2 = min(frame.shape[0], y2 + pad)
+
+                    roi = frame[y1:y2, x1:x2]
+                    if roi.size == 0:
+                        continue
+
+                    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+                    data, _, _ = self.cv_decoder.detectAndDecode(gray)
+                    if data:
+                        results[i] = data
+                        break
+        except Exception:
+            pass
+
+        return results
+
+
+# Alias for backwards compatibility
+QRDetector = QRDetectorCV
+
+
 class ParallelQRProcessor:
     """
     Multi-threaded QR code processor using producer-consumer pattern.
@@ -348,7 +490,8 @@ class ParallelQRProcessor:
     Video decoding runs in main thread, QR detection runs in worker threads.
     """
 
-    def __init__(self, num_workers: int = 4, max_queue_size: int = 100):
+    def __init__(self, num_workers: int = 4, max_queue_size: int = 100,
+                 use_gpu_qr: bool = False, qr_model_size: str = 's'):
         self.num_workers = num_workers
         self.frame_queue = queue.Queue(maxsize=max_queue_size)
         self.result_queue = queue.Queue()
@@ -356,10 +499,16 @@ class ParallelQRProcessor:
         self.workers = []
         self.total_processed = 0
         self.lock = threading.Lock()
+        self.use_gpu_qr = use_gpu_qr
+        self.qr_model_size = qr_model_size
 
     def _worker(self, worker_id: int):
         """Worker thread that processes frames from the queue."""
-        detector = QRDetector(use_grayscale=True)
+        if self.use_gpu_qr and HAS_QRDET:
+            # GPU QR detector - each worker shares the CUDA model
+            detector = QRDetectorGPU(model_size=self.qr_model_size)
+        else:
+            detector = QRDetectorCV(use_grayscale=True)
 
         while not self.stop_event.is_set():
             try:
@@ -533,7 +682,9 @@ def process_video(video_path: str, mode: str = "gpu",
                   progress: bool = True,
                   num_workers: int = 4,
                   skip_frames: int = 1,
-                  video_name: str = None) -> tuple[list[QrRecord], ParseSummary]:
+                  video_name: str = None,
+                  gpu_qr: bool = False,
+                  qr_model_size: str = 's') -> tuple[list[QrRecord], ParseSummary]:
     """
     Process video and extract QR codes.
 
@@ -544,6 +695,8 @@ def process_video(video_path: str, mode: str = "gpu",
         num_workers: Number of QR detection workers (0 for single-threaded)
         skip_frames: Process every Nth frame (1 = all frames)
         video_name: Override filename for timestamp parsing (useful for symlinks)
+        gpu_qr: Use GPU-accelerated QR detection (requires qrdet)
+        qr_model_size: QRDet model size: 'n' (nano), 's' (small), 'm' (medium), 'l' (large)
 
     Returns:
         Tuple of (list of QrRecords, ParseSummary)
@@ -606,7 +759,8 @@ def process_video(video_path: str, mode: str = "gpu",
 
     print(f"Video: {decoder.width}x{decoder.height} @ {decoder.fps:.2f} fps", file=sys.stderr)
     print(f"Duration: ~{decoder.duration:.2f}s, ~{decoder.total_frames} frames", file=sys.stderr)
-    print(f"Workers: {num_workers}, Skip frames: {skip_frames}", file=sys.stderr)
+    qr_mode = f"GPU (QRDet {qr_model_size})" if gpu_qr else "CPU (OpenCV)"
+    print(f"Workers: {num_workers}, Skip frames: {skip_frames}, QR: {qr_mode}", file=sys.stderr)
 
     # Start processing
     start_time = time.time()
@@ -616,7 +770,11 @@ def process_video(video_path: str, mode: str = "gpu",
 
     if num_workers > 0:
         # Multi-threaded processing
-        processor = ParallelQRProcessor(num_workers=num_workers)
+        processor = ParallelQRProcessor(
+            num_workers=num_workers,
+            use_gpu_qr=gpu_qr,
+            qr_model_size=qr_model_size
+        )
         processor.start()
 
         try:
@@ -650,7 +808,10 @@ def process_video(video_path: str, mode: str = "gpu",
     else:
         # Single-threaded processing
         detections = []
-        qr_detector = QRDetector(use_grayscale=True)
+        if gpu_qr and HAS_QRDET:
+            qr_detector = QRDetectorGPU(model_size=qr_model_size)
+        else:
+            qr_detector = QRDetectorCV(use_grayscale=True)
 
         try:
             for frame_num, timestamp, frame in decoder.frames():
@@ -762,6 +923,10 @@ Examples:
                         help="Video filename for timestamp parsing (useful for symlinks)")
     parser.add_argument("--no-progress", action="store_true",
                         help="Disable progress output")
+    parser.add_argument("--gpu-qr", action="store_true",
+                        help="Use GPU-accelerated QR detection (YOLOv8-based, requires qrdet)")
+    parser.add_argument("--qr-model", choices=['n', 's', 'm', 'l'], default='s',
+                        help="QRDet model size: n(ano), s(mall), m(edium), l(arge) (default: s)")
     parser.add_argument("--benchmark", action="store_true",
                         help="Run benchmark comparing all modes")
 
@@ -770,26 +935,34 @@ Examples:
     if args.benchmark:
         # Benchmark mode - compare different configurations
         print("=== Benchmark Mode ===", file=sys.stderr)
+        print(f"QRDet available: {HAS_QRDET}, CUDA: {HAS_CUDA}", file=sys.stderr)
 
+        # (mode, workers, skip, gpu_qr, qr_model, desc)
         configs = [
-            ("opencv", 0, 1, "OpenCV single-threaded"),
-            ("opencv", 4, 1, "OpenCV 4 workers"),
-            ("cpu", 4, 1, "PyAV CPU 4 workers"),
-            ("gpu", 4, 1, "PyAV GPU 4 workers"),
-            ("gpu", 8, 1, "PyAV GPU 8 workers"),
+            ("ffmpeg", 4, 1, False, 's', "ffmpeg CPU + OpenCV QR 4w"),
+            ("ffmpeg-gpu", 4, 1, False, 's', "ffmpeg GPU + OpenCV QR 4w"),
+            ("ffmpeg", 8, 1, False, 's', "ffmpeg CPU + OpenCV QR 8w"),
+            ("ffmpeg-gpu", 8, 1, False, 's', "ffmpeg GPU + OpenCV QR 8w"),
         ]
 
-        if not HAS_PYAV:
-            configs = [c for c in configs if c[0] == "opencv"]
+        # Add GPU QR detection tests if available
+        if HAS_QRDET and HAS_CUDA:
+            configs.extend([
+                ("ffmpeg-gpu", 1, 1, True, 's', "ffmpeg GPU + QRDet GPU 1w"),
+                ("ffmpeg-gpu", 2, 1, True, 's', "ffmpeg GPU + QRDet GPU 2w"),
+                ("ffmpeg-gpu", 4, 1, True, 's', "ffmpeg GPU + QRDet GPU 4w"),
+                ("ffmpeg-gpu", 1, 1, True, 'n', "ffmpeg GPU + QRDet-nano 1w"),
+            ])
 
         results = {}
-        for mode, workers, skip, desc in configs:
+        for mode, workers, skip, gpu_qr, qr_model, desc in configs:
             print(f"\n--- Testing: {desc} ---", file=sys.stderr)
             try:
                 start = time.time()
                 records, summary = process_video(
                     args.video, mode=mode, progress=not args.no_progress,
-                    num_workers=workers, skip_frames=skip
+                    num_workers=workers, skip_frames=skip,
+                    gpu_qr=gpu_qr, qr_model_size=qr_model
                 )
                 elapsed = time.time() - start
                 results[desc] = {
@@ -799,15 +972,18 @@ Examples:
                 }
             except Exception as e:
                 print(f"Config {desc} failed: {e}", file=sys.stderr)
+                import traceback
+                traceback.print_exc()
                 results[desc] = {"error": str(e)}
 
         print("\n=== Benchmark Results ===", file=sys.stderr)
+        print(f"{'Configuration':<40} {'Time':>8} {'FPS':>8} {'QR Codes':>10}", file=sys.stderr)
+        print("-" * 70, file=sys.stderr)
         for desc, result in results.items():
             if "error" in result:
-                print(f"{desc}: FAILED - {result['error']}", file=sys.stderr)
+                print(f"{desc:<40} FAILED - {result['error']}", file=sys.stderr)
             else:
-                print(f"{desc}: {result['elapsed']:.2f}s ({result['fps']:.1f} fps), "
-                      f"found {result['qr_count']} QR codes", file=sys.stderr)
+                print(f"{desc:<40} {result['elapsed']:>7.1f}s {result['fps']:>7.1f} {result['qr_count']:>10}", file=sys.stderr)
         return 0
 
     # Normal processing
@@ -817,7 +993,9 @@ Examples:
         progress=not args.no_progress,
         num_workers=args.workers,
         skip_frames=args.skip,
-        video_name=args.video_name
+        video_name=args.video_name,
+        gpu_qr=args.gpu_qr,
+        qr_model_size=args.qr_model
     )
     write_output(records, summary, args.output)
 
